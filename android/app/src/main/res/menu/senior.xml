@@ -1,0 +1,11 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android"><group android:checkableBehavior="single">
+    <item android:id="@+id/nav_home" android:title="Home" android:icon="@drawable/ic_home" />
+    <item android:id="@+id/nav_profile" android:title="My Profile" android:icon="@drawable/ic_person" />
+    <item android:id="@+id/nav_status" android:title="Beneficiary Status" android:icon="@drawable/ic_list" />
+    <item android:id="@+id/nav_assistance" android:title="Financial Assistance" android:icon="@drawable/ic_money" />
+    <item android:id="@+id/nav_history" android:title="Assistance History" android:icon="@drawable/ic_list" />
+    <item android:id="@+id/nav_discounts_me" android:title="Discounts and Benefits" android:icon="@drawable/ic_tag" />
+    <item android:id="@+id/nav_notifications_me" android:title="Notifications" android:icon="@drawable/ic_bell" />
+    <item android:id="@+id/nav_settings" android:title="Settings" android:icon="@drawable/ic_settings" />
+    <item android:id="@+id/nav_logout" android:title="Logout" android:icon="@drawable/ic_logout" />
+</group></menu>

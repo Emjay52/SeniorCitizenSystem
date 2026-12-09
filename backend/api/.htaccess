@@ -1,0 +1,4 @@
+Options -Indexes
+<FilesMatch "^(config|lib|admin|senior).*\.php$">
+  Require all denied
+</FilesMatch>

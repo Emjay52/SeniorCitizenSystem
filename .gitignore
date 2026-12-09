@@ -1,0 +1,9 @@
+backend/api/config.php
+android/local.properties
+android/.gradle/
+android/**/build/
+*.sql.gz
+node_modules/
+.env
+*serviceAccount*.json
+*firebase-adminsdk*.json

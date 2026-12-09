@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Government Palette Requirements -->
+    <color name="primary">#101B32</color>
+    <color name="primary_dark">#0A1222</color>
+    <color name="secondary">#21865B</color>
+    <color name="accent">#21865B</color>
+    <color name="background">#F8FAFC</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="surface">#FFFFFF</color>
+
+    <color name="success">#21865B</color>
+    <color name="warning">#E69A32</color>
+    <color name="error">#D94B4B</color>
+
+    <color name="text_primary">#1C2638</color>
+    <color name="text_secondary">#526077</color>
+    <color name="text_hint">#8A97AC</color>
+    <color name="border_light">#E2E8F0</color>
+    <color name="white">#FFFFFF</color>
+
+    <!-- Backward Compatibility Maps -->
+    <color name="navy">#101B32</color>
+    <color name="navy_dark">#0A1222</color>
+    <color name="light_blue">#EBF2FA</color>
+    <color name="gold">#2457A6</color>
+    <color name="text">#1C2638</color>
+
+    <!-- Badge Colors -->
+    <color name="badge_pending_bg">#FEF3C7</color>
+    <color name="badge_pending_text">#92400E</color>
+
+    <color name="badge_verification_bg">#E0F2FE</color>
+    <color name="badge_verification_text">#075985</color>
+
+    <color name="badge_approved_bg">#D1FAE5</color>
+    <color name="badge_approved_text">#21865B</color>
+
+    <color name="badge_rejected_bg">#FEE2E2</color>
+    <color name="badge_rejected_text">#D94B4B</color>
+
+    <color name="badge_released_bg">#E0E7FF</color>
+    <color name="badge_released_text">#2457A6</color>
+
+    <color name="badge_active_bg">#DCFCE7</color>
+    <color name="badge_active_text">#21865B</color>
+
+    <color name="badge_inactive_bg">#F1F5F9</color>
+    <color name="badge_inactive_text">#526077</color>
+
+    <!-- Quick Action Accent Bar Colors (Image 5 style) -->
+    <color name="qa_bar_1">#21865B</color>
+    <color name="qa_bar_2">#2457A6</color>
+    <color name="qa_bar_3">#8B5CF6</color>
+    <color name="qa_bar_4">#E69A32</color>
+    <color name="qa_bar_5">#EC4899</color>
+</resources>
