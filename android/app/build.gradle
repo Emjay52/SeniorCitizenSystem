@@ -13,11 +13,11 @@ android {
     buildTypes {
         debug {
             // Node.js Express & Firebase backend on localhost (Port 3000)
-            buildConfigField "String", "BASE_URL", "\"http://192.168.1.81:3000\""
+            buildConfigField "String", "BASE_URL", "\"https://seniorcitizensystem.onrender.com\""
         }
         release {
             // Your HTTPS server. Must end with a slash.
-            buildConfigField "String", "BASE_URL", '"https://your-domain.example/api/"'
+            buildConfigField "String", "BASE_URL", "\"https://seniorcitizensystem.onrender.com\""
             minifyEnabled false
         }
     }
