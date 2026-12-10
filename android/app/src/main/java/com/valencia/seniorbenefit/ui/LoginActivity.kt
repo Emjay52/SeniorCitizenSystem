@@ -11,6 +11,8 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
 import com.valencia.seniorbenefit.R
 import com.valencia.seniorbenefit.data.Session
+import com.valencia.seniorbenefit.data.json
+import com.valencia.seniorbenefit.data.str
 
 class LoginActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

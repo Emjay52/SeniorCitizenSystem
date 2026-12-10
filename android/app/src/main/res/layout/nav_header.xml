@@ -1,36 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="180dp"
+    android:layout_height="wrap_content"
     android:background="@drawable/bg_overview_card"
-    android:gravity="bottom"
-    android:orientation="vertical"
     android:padding="20dp">
 
+    <!-- Decorative Concentric Ring Arcs -->
     <ImageView
-        android:id="@+id/nav_header_icon"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:src="@drawable/ic_person"
-        android:contentDescription="User Avatar" />
+        android:layout_width="100dp"
+        android:layout_height="100dp"
+        android:contentDescription="Decorative Rings"
+        android:src="@drawable/ic_decorative_rings" />
 
-    <TextView
-        android:id="@+id/nav_header_title"
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="Senior Benefits"
-        android:textColor="@color/white"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+        android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/nav_header_subtitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="Portal"
-        android:textColor="#E2E8F0"
-        android:textSize="13sp" />
+        <ImageView
+            android:id="@+id/nav_header_icon"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_badge"
+            android:contentDescription="Profile Icon"
+            android:padding="8dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_person" />
 
-</LinearLayout>
+        <TextView
+            android:id="@+id/nav_header_subtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="ADMINISTRATOR ACCOUNT"
+            android:textColor="@color/mint_pill"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/nav_header_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Melvin Jay Talisik"
+            android:textColor="@color/white"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+</RelativeLayout>

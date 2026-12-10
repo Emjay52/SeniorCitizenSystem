@@ -21,6 +21,7 @@ import com.valencia.seniorbenefit.data.Option
 import com.valencia.seniorbenefit.data.Report
 import com.valencia.seniorbenefit.data.Repository
 import com.valencia.seniorbenefit.data.Result
+import com.valencia.seniorbenefit.data.json
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.io.IOException

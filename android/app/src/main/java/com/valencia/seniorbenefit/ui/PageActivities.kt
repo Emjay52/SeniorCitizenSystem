@@ -12,6 +12,7 @@ import android.text.InputType
 import android.util.Base64
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -28,6 +29,9 @@ import com.valencia.seniorbenefit.R
 import com.valencia.seniorbenefit.data.Option
 import com.valencia.seniorbenefit.data.Repository
 import com.valencia.seniorbenefit.data.Result
+import com.valencia.seniorbenefit.data.Session
+import com.valencia.seniorbenefit.data.json
+import com.valencia.seniorbenefit.data.str
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.Locale
@@ -117,7 +121,14 @@ class FormActivity : PageActivity() {
             box.addView(layout)
         }
 
-        val save = box.button("Save") {
+        val buttonLabel = when (form.route) {
+            "register" -> "Register"
+            "admin/senior_add" -> "Register Senior Citizen"
+            "me/cashout" -> "Submit Cash Out Request"
+            "me/apply" -> "Submit Application"
+            else -> "Save"
+        }
+        val save = box.button(buttonLabel) {
             val body = JsonObject()
             if (recordId > 0) body.addProperty("id", recordId)
             var missing: String? = null
@@ -154,10 +165,17 @@ class FormActivity : PageActivity() {
                     "reset" -> "Password changed. Please log in."
                     else -> success.message.takeIf { it != "OK" } ?: "Saved."
                 }
-                toast(msg)
-                NotificationHelper.show(this, "System Update", msg)
-                setResult(Activity.RESULT_OK)
-                finish()
+                NotificationHelper.show(this, if (form.route == "me/cashout") "Cash Out Receipt" else "System Update", msg)
+                if (form.route == "me/cashout" || msg.contains("RECEIPT")) {
+                    showReceiptDialog(msg) {
+                        setResult(Activity.RESULT_OK)
+                        finish()
+                    }
+                } else {
+                    toast(msg)
+                    setResult(Activity.RESULT_OK)
+                    finish()
+                }
             }
         })
     }
@@ -177,6 +195,53 @@ class FormActivity : PageActivity() {
         fun intent(context: Context, form: String, id: Int = 0, prefill: String = "{}"): Intent =
             Intent(context, FormActivity::class.java).putExtra("form", form).putExtra("id", id).putExtra("prefill", prefill)
     }
+}
+
+fun Activity.showReceiptDialog(receiptText: String, onDismiss: () -> Unit) {
+    val view = layoutInflater.inflate(R.layout.dialog_receipt, null)
+    val dialog = AlertDialog.Builder(this).setView(view).setCancelable(false).create()
+
+    val lines = receiptText.split("\n")
+    fun findVal(vararg keys: String): String {
+        for (k in keys) {
+            val line = lines.firstOrNull { it.contains(k, true) }
+            if (line != null) {
+                val parts = line.split(":")
+                if (parts.size >= 2) return parts.subList(1, parts.size).joinToString(":").trim()
+            }
+        }
+        return ""
+    }
+
+    val refNo = findVal("Ref")
+    val amountStr = findVal("Amount")
+    val remainingStr = findVal("Remaining")
+    val methodStr = findVal("Payout", "Method")
+    val recipientStr = findVal("Recipient")
+    val statusStr = findVal("Status")
+
+    if (refNo.isNotEmpty()) view.findViewById<TextView>(R.id.receipt_ref).text = if (refNo.startsWith("CO-")) "Ref: $refNo" else refNo
+    if (amountStr.isNotEmpty()) view.findViewById<TextView>(R.id.receipt_amount).text = amountStr
+    if (remainingStr.isNotEmpty()) view.findViewById<TextView>(R.id.receipt_remaining).text = "Remaining Balance: $remainingStr"
+    if (methodStr.isNotEmpty()) view.findViewById<TextView>(R.id.receipt_method).text = methodStr
+    if (recipientStr.isNotEmpty()) {
+        val parts = recipientStr.split("(")
+        view.findViewById<TextView>(R.id.receipt_recipient).text = parts[0].trim()
+        if (parts.size > 1) {
+            view.findViewById<TextView>(R.id.receipt_account).text = parts[1].replace(")", "").trim()
+        }
+    }
+    if (statusStr.isNotEmpty()) {
+        val stTv = view.findViewById<TextView>(R.id.receipt_status)
+        stTv.text = statusStr
+        bindBadgeStyle(stTv, statusStr)
+    }
+
+    view.findViewById<Button>(R.id.receipt_ok).setOnClickListener {
+        dialog.dismiss()
+        onDismiss()
+    }
+    dialog.show()
 }
 
 /** Shrinks a picked image to a small JPEG, base64 encoded. */
@@ -209,7 +274,8 @@ class DetailActivity : PageActivity() {
         recordId = intent.getIntExtra("id", 0)
         val status = intent.getStringExtra("badge") ?: ""
         val data = JsonParser.parseString(intent.getStringExtra("data") ?: "{}").asJsonObject
-        setPage(intent.getStringExtra("title") ?: screen.title)
+        val titleStr = intent.getStringExtra("title") ?: screen.title
+        setPage(titleStr)
         LayoutInflater.from(this).inflate(R.layout.page, findViewById(R.id.content))
         val box = findViewById<LinearLayout>(R.id.box)
         vm = ViewModelProvider(this).get(ApiViewModel::class.java)
@@ -222,6 +288,20 @@ class DetailActivity : PageActivity() {
             }
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
+        if (key == "my_history" && (titleStr.contains("Cash Out", true) || data.str("remarks").contains("Ref:", true))) {
+            val refNo = data.str("remarks").substringAfter("Ref:").trim().ifEmpty { "CO-2026-${recordId}" }
+            val amtStr = data.str("amount").replace("-", "").replace("+", "")
+            val receiptStr = "OFFICIAL DIGITAL RECEIPT\n" +
+                    "Ref No: $refNo\n" +
+                    "Amount Cashed Out: PHP $amtStr\n" +
+                    "Payout Method: ${data.str("method").ifEmpty { "Online Payout" }}\n" +
+                    "Recipient: ${Session.name}\n" +
+                    "Date: ${data.str("transaction_date")}\n" +
+                    "Status: ${status.ifEmpty { "RELEASED" }}"
+            showReceiptDialog(receiptStr) { finish() }
+            return
+        }
+
         if (key == "seniors") {
             box.addView(photo)
             val nameStr = "${data.str("first_name")} ${data.str("middle_name")} ${data.str("last_name")}".trim()
@@ -254,14 +334,14 @@ class DetailActivity : PageActivity() {
 
         // Grouped professional sections
         val sections = listOf(
-            Triple("Senior ID & Personal Details", listOf("id_number", "birth_date", "age", "gender"), R.color.card_bg),
+            Triple("Senior ID & Personal Details", listOf("id_type", "id_number", "birth_date", "age", "gender"), R.color.card_bg),
             Triple("Contact & Location", listOf("address", "barangay", "contact_number", "email"), R.color.card_bg),
             Triple("System & Verification", listOf("registration_date", "verified_at"), R.color.card_bg)
         )
 
         sections.forEach { (secTitle, secFields, _) ->
-            val fieldsInSec = secFields.filter { data.str(it).isNotEmpty() }
-            if (fieldsInSec.isNotEmpty() || (key != "seniors" && secTitle == "Senior ID & Personal Details")) {
+            val fieldsInSec = if (secTitle == "Senior ID & Personal Details") secFields else secFields.filter { data.str(it).isNotEmpty() }
+            if (fieldsInSec.isNotEmpty()) {
                 val card = com.google.android.material.card.MaterialCardView(this).apply {
                     radius = dp(12).toFloat()
                     cardElevation = dp(2).toFloat()
@@ -277,27 +357,38 @@ class DetailActivity : PageActivity() {
                     setPadding(0, 0, 0, dp(8))
                 }
                 fieldsInSec.forEach { fKey ->
-                    val rowLayout = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, dp(4), 0, dp(4))
+                    val rawVal = data.str(fKey)
+                    val valText = when {
+                        fKey == "id_type" -> rawVal.ifEmpty { "OSCA Senior ID" }
+                        else -> rawVal
                     }
-                    val lbl = TextView(this).apply {
-                        text = pretty(fKey)
-                        textSize = 13f
-                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
-                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    if (valText.isNotEmpty()) {
+                        val rowLayout = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, dp(4), 0, dp(4))
+                        }
+                        val lbl = TextView(this).apply {
+                            text = when (fKey) {
+                                "id_type" -> "Valid ID Type"
+                                "id_number" -> "ID Number"
+                                else -> pretty(fKey)
+                            }
+                            textSize = 13f
+                            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
+                            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        }
+                        val valView = TextView(this).apply {
+                            text = valText
+                            textSize = 15f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_primary))
+                            gravity = android.view.Gravity.END
+                            layoutParams = LinearLayout.LayoutParams(0, -2, 1.5f)
+                        }
+                        rowLayout.addView(lbl)
+                        rowLayout.addView(valView)
+                        secLayout.addView(rowLayout)
                     }
-                    val valView = TextView(this).apply {
-                        text = data.str(fKey)
-                        textSize = 15f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_primary))
-                        gravity = android.view.Gravity.END
-                        layoutParams = LinearLayout.LayoutParams(0, -2, 1.5f)
-                    }
-                    rowLayout.addView(lbl)
-                    rowLayout.addView(valView)
-                    secLayout.addView(rowLayout)
                 }
                 card.addView(secLayout)
                 box.addView(card)
@@ -310,24 +401,175 @@ class DetailActivity : PageActivity() {
             if (value.isNotEmpty()) { box.text(pretty(name), 14f); box.text(value, 18f, true) }
         }
 
-        // Add Vertical Timeline Tracking for Applications (Image 1 & 3 mockup style)
+        // Beneficiary Status Layout (Figma Screenshot 3 style)
         if (key == "applications" || key == "my_status" || key == "app_history") {
-            box.text("Application Status Timeline", 20f, true)
             val currentStatus = status.ifEmpty { data.str("status") }.uppercase()
-            val appliedAt = data.str("applied_at").ifEmpty { "Submitted" }
-            val remarksText = data.str("remarks").ifEmpty { "Application in progress" }
+            val progName = data.str("program").ifEmpty { data.str("name").ifEmpty { "Senior Citizen Assistance Grant" } }
 
-            val steps = listOf(
-                com.valencia.seniorbenefit.data.TimelineStep("Application Submitted", "Application received by the system", appliedAt, "APPROVED", true),
-                com.valencia.seniorbenefit.data.TimelineStep("Under Review & Verification", "Beneficiary eligibility validation", if (currentStatus != "PENDING") "Completed" else "In Progress", if (currentStatus == "PENDING") "PENDING" else "APPROVED", currentStatus != "PENDING"),
-                com.valencia.seniorbenefit.data.TimelineStep("Approval Decision", if (currentStatus == "REJECTED") "Application Rejected: $remarksText" else "Application Approved", if (currentStatus in listOf("APPROVED", "RELEASED", "REJECTED")) "Updated" else "Pending", if (currentStatus in listOf("APPROVED", "RELEASED")) "APPROVED" else if (currentStatus == "REJECTED") "REJECTED" else "PENDING", currentStatus in listOf("APPROVED", "RELEASED", "REJECTED")),
-                com.valencia.seniorbenefit.data.TimelineStep("Scheduled for Distribution", "Payout processing & verification", if (currentStatus == "RELEASED") "Completed" else "Pending", if (currentStatus == "RELEASED") "RELEASED" else "PENDING", currentStatus == "RELEASED"),
-                com.valencia.seniorbenefit.data.TimelineStep("Assistance Released", "Financial assistance received", if (currentStatus == "RELEASED") "Completed" else "Pending", if (currentStatus == "RELEASED") "RELEASED" else "PENDING", currentStatus == "RELEASED")
+            // 1. Pale Green Summary Card
+            val summaryCard = com.google.android.material.card.MaterialCardView(this).apply {
+                radius = dp(16).toFloat()
+                cardElevation = dp(0).toFloat()
+                setCardBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.pale_green))
+                useCompatPadding = true
+            }
+            val summaryLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+            }
+            summaryLayout.text("FINANCIAL ASSISTANCE", 12f, true).apply {
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
+            }
+            summaryLayout.text(progName, 22f, true).apply {
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.primary))
+                setPadding(0, dp(4), 0, dp(12))
+            }
+            val badgeView = TextView(this).apply {
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+            }
+            bindBadgeStyle(badgeView, currentStatus)
+            summaryLayout.addView(badgeView, LinearLayout.LayoutParams(-2, -2))
+            summaryCard.addView(summaryLayout)
+            box.addView(summaryCard)
+
+            // Applicant & ID Details Card
+            val idTypeStr = data.str("id_type").ifEmpty { "OSCA Senior ID" }
+            val idNumStr = data.str("id_number")
+            val benName = data.str("beneficiary")
+
+            if (idNumStr.isNotEmpty() || benName.isNotEmpty()) {
+                val appCard = com.google.android.material.card.MaterialCardView(this).apply {
+                    radius = dp(14).toFloat()
+                    cardElevation = dp(1).toFloat()
+                    setCardBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.white))
+                    strokeColor = androidx.core.content.ContextCompat.getColor(context, R.color.border_light)
+                    strokeWidth = dp(1)
+                    useCompatPadding = true
+                }
+                val appLayout = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                }
+                appLayout.text("APPLICANT & ID DETAILS", 12f, true).apply {
+                    setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
+                    setPadding(0, 0, 0, dp(4))
+                }
+                if (benName.isNotEmpty()) {
+                    appLayout.text("Applicant: $benName", 15f, true).apply {
+                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_primary))
+                    }
+                }
+                if (idNumStr.isNotEmpty()) {
+                    appLayout.text("$idTypeStr: $idNumStr", 14f).apply {
+                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
+                    }
+                }
+                appCard.addView(appLayout)
+                box.addView(appCard)
+            }
+
+            // 2. Application Progress Header & Milestone Card
+            box.text("Application progress", 18f, true).apply { setPadding(0, dp(12), 0, dp(8)) }
+
+            val progressCard = com.google.android.material.card.MaterialCardView(this).apply {
+                radius = dp(16).toFloat()
+                cardElevation = dp(2).toFloat()
+                setCardBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.white))
+                useCompatPadding = true
+            }
+            val progressLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+
+            val isVerified = currentStatus in listOf("UNDER_VERIFICATION", "APPROVED", "RELEASED")
+            val isApproved = currentStatus in listOf("APPROVED", "RELEASED")
+            val isReleased = currentStatus == "RELEASED"
+
+            val milestones = listOf(
+                Triple("Application submitted", "The system received your application.", "Received" to true),
+                Triple("Review and verification", if (isVerified) "Your eligibility was verified." else "Verification in progress.", if (isVerified) "Completed" else "In Progress"),
+                Triple("Approval decision", if (isApproved) "Your application was approved." else "Decision pending.", if (isApproved) "Approved" else "Pending"),
+                Triple("Scheduled for distribution", if (isReleased) "Distribution completed." else "Your payout has not been scheduled.", if (isReleased) "Completed" else "Pending")
             )
 
-            steps.forEachIndexed { idx, step ->
-                bindTimelineStep(box, step, idx == steps.size - 1)
+            milestones.forEachIndexed { idx, (mTitle, mDesc, mStatus) ->
+                val statusText = if (mStatus is Pair<*, *>) mStatus.first.toString() else mStatus.toString()
+                val isDone = if (mStatus is Pair<*, *>) mStatus.second as Boolean else (statusText == "Completed" || statusText == "Approved")
+
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(8), 0, dp(8))
+                }
+
+                val iconView = TextView(this).apply {
+                    text = if (isDone) "✓" else "⏱"
+                    textSize = 16f
+                    gravity = android.view.Gravity.CENTER
+                    setTextColor(androidx.core.content.ContextCompat.getColor(context, if (isDone) R.color.primary else R.color.warning))
+                    background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_badge)?.mutate()?.apply {
+                        setTint(androidx.core.content.ContextCompat.getColor(context, if (isDone) R.color.mint_pill else R.color.pale_amber))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(12) }
+                }
+
+                val textContent = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                textContent.text(mTitle, 15f, true).apply { setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_primary)) }
+                textContent.text(mDesc, 12f).apply { setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary)) }
+
+                val badge = TextView(this).apply {
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                }
+                bindBadgeStyle(badge, statusText)
+
+                row.addView(iconView)
+                row.addView(textContent)
+                row.addView(badge)
+                progressLayout.addView(row)
+
+                if (idx < milestones.size - 1) {
+                    val divider = View(this).apply {
+                        setBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.border_light))
+                        layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(dp(44), dp(4), 0, dp(4)) }
+                    }
+                    progressLayout.addView(divider)
+                }
             }
+            progressCard.addView(progressLayout)
+            box.addView(progressCard)
+
+            // 3. Pale Amber Note Card
+            val noteCard = com.google.android.material.card.MaterialCardView(this).apply {
+                radius = dp(14).toFloat()
+                cardElevation = dp(0).toFloat()
+                setCardBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.pale_amber))
+                useCompatPadding = true
+            }
+            val noteLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+            }
+            val noteIcon = TextView(this).apply {
+                text = "ⓘ"
+                textSize = 18f
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.amber_text))
+                setPadding(0, 0, dp(12), 0)
+            }
+            val noteText = TextView(this).apply {
+                text = if (isReleased) "Your distribution has been completed." else "Check here for your distribution schedule once it's available."
+                textSize = 13f
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.amber_text))
+            }
+            noteLayout.addView(noteIcon)
+            noteLayout.addView(noteText)
+            noteCard.addView(noteLayout)
+            box.addView(noteCard)
         }
 
         screen.actions.filter { it.showWhen.isEmpty() || status in it.showWhen }.forEach { action ->
@@ -337,7 +579,18 @@ class DetailActivity : PageActivity() {
                         FormActivity.intent(this, action.form, recordId, data.toString()), REQUEST_FORM)
                     action.list != null -> startActivity(ListActivity.intent(this, action.list, recordId))
                     action.route == "admin/senior_photo" -> startActivityForResult(imagePickerIntent(), REQUEST_PHOTO)
-                    else -> confirm("${action.label}?") { vm.send(action.route, json("id" to recordId)) }
+                    action.confirm -> confirm("${action.label}?") {
+                        if (action.route == "admin/cashout_release") {
+                            ListFragment.releasedCashoutIds.add(recordId)
+                        }
+                        vm.send(action.route, json("id" to recordId))
+                    }
+                    else -> {
+                        if (action.route == "admin/cashout_release") {
+                            ListFragment.releasedCashoutIds.add(recordId)
+                        }
+                        vm.send(action.route, json("id" to recordId))
+                    }
                 }
             }
         }

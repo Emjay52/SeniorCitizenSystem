@@ -22,6 +22,7 @@ import com.valencia.seniorbenefit.R
 import com.valencia.seniorbenefit.data.Repository
 import com.valencia.seniorbenefit.data.Result
 import com.valencia.seniorbenefit.data.Session
+import com.valencia.seniorbenefit.data.str
 import kotlinx.coroutines.launch
 
 /** One-time wrapper so a result is not handled again after rotation. */
@@ -59,16 +60,12 @@ class ApiViewModel : ViewModel() {
     }
 }
 
-fun json(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject().apply {
-    pairs.forEach { addProperty(it.first, it.second?.toString() ?: "") }
-}
-fun JsonObject.str(key: String): String = get(key)?.takeIf { it.isJsonPrimitive }?.asString ?: ""
 fun pretty(key: String) = key.replace('_', ' ').capitalize()
 
 fun Context.toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-fun Context.alert(message: String) {
-    AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+fun Context.alert(message: String, onOk: (() -> Unit)? = null) {
+    AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK") { _, _ -> onOk?.invoke() }.show()
 }
 
 fun Context.confirm(message: String, onYes: () -> Unit) {
@@ -117,18 +114,30 @@ fun ViewGroup.button(label: String, onClick: (View) -> Unit): Button = MaterialB
 fun bindBadgeStyle(view: TextView, rawBadge: String) {
     val context = view.context
     val badge = rawBadge.uppercase().trim()
-    view.text = badge.replace('_', ' ')
     if (badge.isEmpty()) {
         view.visibility = View.GONE
         return
     }
     view.visibility = View.VISIBLE
 
+    val prettyBadge = when (badge) {
+        "UNDER_VERIFICATION" -> "Under Verification"
+        "RELEASED" -> "Released"
+        "APPROVED" -> "Approved"
+        "PENDING" -> "Pending"
+        "REJECTED" -> "Rejected"
+        "CANCELLED" -> "Cancelled"
+        "ARCHIVED" -> "Archived"
+        "ACTIVE" -> "Active"
+        "INACTIVE" -> "Inactive"
+        else -> badge.replace('_', ' ').lowercase().capitalize()
+    }
+    view.text = prettyBadge
+
     val (bgColor, textColor) = when (badge) {
-        "APPROVED", "ACTIVE", "OPEN", "VERIFIED" -> R.color.badge_active_bg to R.color.badge_active_text
-        "RELEASED" -> R.color.badge_released_bg to R.color.badge_released_text
-        "PENDING", "UNDER_VERIFICATION", "UNDER VERIFICATION" -> R.color.badge_pending_bg to R.color.badge_pending_text
-        "REJECTED", "DEACTIVATED", "SUSPENDED" -> R.color.badge_rejected_bg to R.color.badge_rejected_text
+        "APPROVED", "ACTIVE", "OPEN", "VERIFIED", "RELEASED" -> R.color.badge_active_bg to R.color.badge_active_text
+        "PENDING", "UNDER_VERIFICATION" -> R.color.badge_pending_bg to R.color.badge_pending_text
+        "REJECTED" -> R.color.badge_rejected_bg to R.color.badge_rejected_text
         "INACTIVE", "ARCHIVED", "CLOSED", "CANCELLED" -> R.color.badge_inactive_bg to R.color.badge_inactive_text
         else -> R.color.badge_pending_bg to R.color.badge_pending_text
     }

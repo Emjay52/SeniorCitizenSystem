@@ -56,3 +56,4 @@ Min SDK 21, Target SDK 29, Compile SDK 29.
 - **Senior Registration:** Registrations start in `PENDING` status until verified by an Administrator.
 - **Workflow:** `PENDING` ➔ `UNDER_VERIFICATION` ➔ `APPROVED` / `REJECTED` ➔ `RELEASED`.
 - **Material 3 UI:** Professional color palette, card layouts with status chip badges (Green for `APPROVED`, Amber for `PENDING`, Red for `REJECTED`, Blue for `RELEASED`), outlined inputs, and dynamic drawer header.
+![img.png](img.png)

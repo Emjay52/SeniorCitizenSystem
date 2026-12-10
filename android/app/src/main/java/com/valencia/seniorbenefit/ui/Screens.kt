@@ -27,7 +27,8 @@ object Screens {
     private val newPassword = Field("new_password", "New password (8+ characters, letters and numbers)", Type.PASSWORD)
     private val remarks = Field("remarks", "Remarks / reason", Type.MULTILINE)
     private val person = listOf(
-        Field("id_number", "Senior Citizen ID number"), Field("first_name", "First name"),
+        Field("id_type", "Valid ID Type", Type.CHOICE, choices = listOf("OSCA Senior ID", "National ID (PhilSys)", "Barangay ID", "Voter's ID", "Passport")),
+        Field("id_number", "ID Number"), Field("first_name", "First name"),
         Field("middle_name", "Middle name", required = false), Field("last_name", "Last name"),
         Field("birth_date", "Date of birth", Type.DATE),
         Field("gender", "Gender", Type.CHOICE, choices = listOf("Female", "Male")),
@@ -60,6 +61,13 @@ object Screens {
             Field("remarks", "Remarks", Type.MULTILINE, false)),
             "Record this payment? Check the beneficiary and amount first."),
         "void" to Form("Void transaction", "admin/transaction_void", listOf(remarks), "Void this transaction?"),
+        "cash_out" to Form("Withdraw Funds", "me/cashout", listOf(
+            Field("amount", "Amount to Withdraw (PHP)", Type.DECIMAL),
+            Field("method", "Payout Method", Type.CHOICE, choices = listOf("GCash", "Maya", "Bank Transfer", "ATM / Card Claim")),
+            Field("account_name", "Account Name / Recipient Name"),
+            Field("account_number", "Account / Mobile Number"),
+            Field("notes", "Notes (Optional)", Type.MULTILINE, false)
+        ), "Confirm and submit this withdrawal request?"),
         "program" to Form("Assistance program", "admin/program_save", listOf(
             Field("name", "Program name (include the period)"), Field("amount", "Assistance amount (PHP)", Type.DECIMAL),
             Field("requirements", "Eligibility requirements", Type.MULTILINE, false),
@@ -118,23 +126,24 @@ object Screens {
             Action("Reject", form = "reject", showWhen = open + "APPROVED"),
             Action("Record financial distribution", form = "release", showWhen = listOf("APPROVED")),
             Action("Cancel application", "admin/application_cancel", confirm = true, showWhen = open + "REJECTED"),
-            Action("Archive / Move to history", "admin/application_archive", confirm = true, showWhen = listOf("RELEASED", "REJECTED", "CANCELLED"))),
+            Action("DELETE PERMANENTLY", "admin/application_delete", confirm = false, showWhen = listOf("CANCELLED", "REJECTED"))),
             filterKey = "status", filterChoices = open + listOf("APPROVED", "REJECTED", "RELEASED", "CANCELLED")),
-        "archived_applications" to Screen("Archived applications", "admin/applications", actions = listOf(
-            Action("Restore", "admin/application_approve", showWhen = listOf("ARCHIVED"))
-        )),
         "app_history" to Screen("Application history", "admin/application_history"),
         "programs" to Screen("Assistance programs", "admin/programs", "program", "Create program",
             listOf(Action("Edit", form = "program"), Action("Beneficiary list", list = "beneficiaries"))),
         "beneficiaries" to Screen("Beneficiaries", "admin/program_beneficiaries"),
         "transactions" to Screen("Transactions", "admin/transactions",
             actions = listOf(Action("Void transaction", form = "void", showWhen = listOf("RELEASED")))),
+        "cashouts" to Screen("Cash Out Requests", "admin/cashouts", actions = listOf(
+            Action("Release Payout", "admin/cashout_release", confirm = true, showWhen = listOf("PENDING")),
+            Action("Reject Cash Out", form = "reject", showWhen = listOf("PENDING"))
+        ), filterKey = "status", filterChoices = listOf("PENDING", "RELEASED", "REJECTED")),
         "discount_records" to Screen("Discount records", "admin/discount_records", "discount_record", "Record a discount"),
         "discounts" to Screen("Discounts", "admin/discounts", "discount", "Add discount", listOf(Action("Edit", form = "discount"))),
         "categories" to Screen("Categories", "admin/categories", "category", "Add category", listOf(Action("Edit", form = "category"))),
         "establishments" to Screen("Establishments", "admin/establishments", "establishment", "Add establishment",
             listOf(Action("Edit", form = "establishment"))),
-        "notifications" to Screen("Notifications", "admin/notifications", "announce", "New announcement"),
+        "notifications" to Screen("Announcements", "admin/notifications", "announce", "New announcement"),
         "admins" to Screen("Administrators", "admin/admins", "admin_add", "Add administrator",
             listOf(Action("Activate / deactivate", "admin/admin_toggle"))),
         "logs" to Screen("Activity logs", "admin/logs"),
@@ -145,6 +154,6 @@ object Screens {
         "my_history" to Screen("Assistance history", "me/history"),
         "my_discounts" to Screen("Discounts and benefits", "me/discounts"),
         "my_discount_history" to Screen("My discount history", "me/discount_history"),
-        "my_notifications" to Screen("Notifications", "me/notifications")
+        "my_notifications" to Screen("Announcements", "me/notifications")
     )
 }

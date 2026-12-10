@@ -16,6 +16,7 @@ import com.google.gson.JsonObject
 import com.valencia.seniorbenefit.R
 import com.valencia.seniorbenefit.data.Result
 import com.valencia.seniorbenefit.data.Session
+import com.valencia.seniorbenefit.data.str
 
 class MainActivity : AppCompatActivity() {
     private lateinit var drawer: DrawerLayout
@@ -60,6 +61,9 @@ class MainActivity : AppCompatActivity() {
             if (item.itemId == R.id.nav_logout) {
                 confirm("Log out of ${Session.name}?") { vm.send("logout") }
                 false
+            } else if (item.itemId == R.id.nav_cash_out) {
+                startActivity(FormActivity.intent(this, "cash_out"))
+                true
             } else { show(item); true }
         }
         val first = nav.menu.getItem(0)
@@ -77,7 +81,6 @@ class MainActivity : AppCompatActivity() {
             R.id.nav_seniors -> ListFragment.of("seniors")
             R.id.nav_archived_seniors -> ListFragment.of("archived_seniors")
             R.id.nav_applications -> ListFragment.of("applications")
-            R.id.nav_archived_applications -> ListFragment.of("archived_applications")
             R.id.nav_programs -> ListFragment.of("programs")
             R.id.nav_transactions -> ListFragment.of("transactions")
             R.id.nav_discounts -> MenuFragment.of("discounts")
