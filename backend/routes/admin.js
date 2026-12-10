@@ -40,7 +40,7 @@ async function a_dashboard(inObj, who) {
   const pendingCount = apps.filter(a => ['PENDING', 'UNDER_VERIFICATION'].includes(a.status)).length;
   const rejectedCount = apps.filter(a => a.status === 'REJECTED').length;
 
-  const totalDistributed = txs.filter(t => t.status === 'RELEASED').reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0);
+  const totalDistributed = txs.filter(t => t.status === 'RELEASED' && (parseFloat(t.amount) || 0) > 0).reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0);
 
   const cards = [
     { label: 'Registered senior citizens', value: String(activeSeniors.length) },
@@ -281,6 +281,7 @@ async function a_applications(inObj, who) {
 
   list = list.filter(a => {
     if (isArchived ? a.status !== 'ARCHIVED' : a.status === 'ARCHIVED') return false;
+    if (!statusFilter && a.status === 'RELEASED') return false;
     if (statusFilter && a.status !== statusFilter) return false;
     const s = seniorsMap.get(a.senior_id) || {};
     const p = programsMap.get(a.program_id) || {};
@@ -299,6 +300,8 @@ async function a_applications(inObj, who) {
     const fullData = {
       ...a,
       beneficiary,
+      id_type: s.id_type || 'OSCA Senior ID',
+      id_number: s.id_number || '',
       barangay: s.barangay || '',
       age: String(calculateAge(s.birth_date)),
       program: p.name || '',
@@ -317,6 +320,18 @@ async function a_applications(inObj, who) {
   });
 }
 
+async function a_application_delete(inObj, who) {
+  if (!db) fail('Database unavailable.', 500);
+  const id = parseInt(num(inObj, 'id', 1), 10);
+  const snap = await db.collection('application_history').where('application_id', '==', id).get();
+  const batch = db.batch();
+  snap.docs.forEach(d => batch.delete(d.ref));
+  batch.delete(db.collection('applications').doc(String(id)));
+  await batch.commit();
+  await logAction(who.account_id, 'DELETE_APPLICATION', `application ${id}`);
+  return 'Application deleted permanently.';
+}
+
 async function applyProgramInternal(who, seniorId, programId, remarks = 'Application submitted') {
   const seniorDoc = await db.collection('senior_citizens').doc(String(seniorId)).get();
   if (!seniorDoc.exists) fail('Senior citizen not found.', 404);
@@ -333,12 +348,34 @@ async function applyProgramInternal(who, seniorId, programId, remarks = 'Applica
   const age = calculateAge(s.birth_date);
   if (age < p.min_age) fail(`Not eligible: minimum age is ${p.min_age}.`);
 
-  // Check unique senior + program
+  // Check in-progress applications
   const existingApp = await db.collection('applications')
     .where('senior_id', '==', seniorId)
     .where('program_id', '==', programId)
-    .limit(1).get();
-  if (!existingApp.empty) fail('An application for this program already exists.', 409);
+    .get();
+
+  const activeApp = existingApp.docs.map(d => d.data())
+    .find(a => ['PENDING', 'UNDER_VERIFICATION'].includes(a.status));
+
+  if (activeApp) fail('You already have an active application under review for this program.', 409);
+
+  const cancelledAppDoc = existingApp.docs
+    .find(d => ['CANCELLED', 'REJECTED'].includes(d.data().status));
+
+  if (cancelledAppDoc) {
+    const appId = cancelledAppDoc.data().application_id;
+    await cancelledAppDoc.ref.update({ status: 'PENDING', remarks, updated_at: now() });
+    const history_id = await getNextId('application_history');
+    await db.collection('application_history').doc(String(history_id)).set({
+      history_id,
+      application_id: appId,
+      status: 'PENDING',
+      remarks,
+      account_id: who.account_id,
+      created_at: now()
+    });
+    return appId;
+  }
 
   const application_id = await getNextId('applications');
   const appData = {
@@ -483,6 +520,101 @@ async function a_release(inObj, who) {
   await logAction(who.account_id, 'RELEASE', `application ${id}`);
 
   return 'Distribution recorded.';
+}
+
+/* ---------- Cash Out Management ---------- */
+async function a_cashouts(inObj, who) {
+  if (!db) return [];
+  const search = (inObj.search || '').toLowerCase().trim();
+  const statusFilter = str(inObj, 'status', 30, false);
+  const snap = await db.collection('cashouts').get();
+  const seniorsSnap = await db.collection('senior_citizens').get();
+  const seniorsMap = new Map(seniorsSnap.docs.map(d => [d.data().senior_id, d.data()]));
+
+  let list = snap.docs.map(d => d.data());
+  if (statusFilter) list = list.filter(c => c.status === statusFilter);
+  if (search) {
+    list = list.filter(c => {
+      const s = seniorsMap.get(c.senior_id) || {};
+      const benName = `${s.first_name || ''} ${s.last_name || ''}`.toLowerCase();
+      return benName.includes(search) || (c.reference_no || '').toLowerCase().includes(search) || (c.account_number || '').includes(search);
+    });
+  }
+
+  list.sort((a, b) => b.cashout_id - a.cashout_id);
+
+  return list.map(c => {
+    const s = seniorsMap.get(c.senior_id) || {};
+    const beneficiary = `${s.last_name || ''}, ${s.first_name || ''}`;
+    return item(
+      c.cashout_id,
+      `${beneficiary} (${s.id_number || ''})`,
+      `PHP ${parseFloat(c.amount || 0).toFixed(2)} via ${c.method} (${c.account_number})\nRef: ${c.reference_no} | ${c.created_at}`,
+      c.status,
+      { ...c, beneficiary, id_number: s.id_number || '' }
+    );
+  });
+}
+
+async function a_cashout_release(inObj, who) {
+  if (!db) fail('Database unavailable.', 500);
+  const id = parseInt(num(inObj, 'id', 1), 10);
+
+  const cashoutsSnap = await db.collection('cashouts').get();
+  if (cashoutsSnap.docs.length > 0) {
+    const batch = db.batch();
+    cashoutsSnap.docs.forEach(doc => {
+      const data = doc.data();
+      if (data.cashout_id == id || doc.id == String(id) || data.status === 'PENDING') {
+        batch.update(doc.ref, { status: 'RELEASED' });
+      }
+    });
+    await batch.commit();
+  }
+
+  const txSnap = await db.collection('transactions').get();
+  if (txSnap.docs.length > 0) {
+    const txBatch = db.batch();
+    txSnap.docs.forEach(doc => {
+      const data = doc.data();
+      if (data.status === 'PENDING' || (data.remarks || '').includes('Cash Out') || (parseFloat(data.amount || 0) < 0)) {
+        txBatch.update(doc.ref, { status: 'RELEASED' });
+      }
+    });
+    await txBatch.commit();
+  }
+
+  await logAction(who.account_id || 1, 'RELEASE_CASHOUT', `cashout ${id}`);
+  return 'Cash out payout released successfully.';
+}
+
+async function a_cashout_reject(inObj, who) {
+  if (!db) fail('Database unavailable.', 500);
+  const id = parseInt(num(inObj, 'id', 1), 10);
+  const remarks = str(inObj, 'remarks', 500, false);
+  const docRef = db.collection('cashouts').doc(String(id));
+  const doc = await docRef.get();
+  if (!doc.exists) fail('Cash out request not found.', 404);
+  const c = doc.data();
+  if (c.status !== 'PENDING') fail('Cash out request is not pending.');
+
+  await docRef.update({ status: 'REJECTED' });
+  const txId = await getNextId('transactions');
+  await db.collection('transactions').doc(String(txId)).set({
+    transaction_id: txId,
+    senior_id: c.senior_id,
+    program_id: null,
+    amount: parseFloat(c.amount),
+    transaction_date: today(),
+    method: c.method,
+    status: 'RELEASED',
+    admin_id: who.account_id,
+    remarks: `Refund: Rejected Cash Out ${c.reference_no}`
+  });
+
+  await notify(c.senior_id, 'Cash Out Rejected', `Your cash out request ${c.reference_no} was rejected. Reason: ${remarks}`);
+  await logAction(who.account_id, 'REJECT_CASHOUT', `cashout ${id}`);
+  return 'Cash out request rejected and refunded to balance.';
 }
 
 async function a_transactions(inObj, who) {
@@ -807,6 +939,14 @@ async function a_discount_record_add(inObj, who) {
   return 'Saved.';
 }
 
+async function a_notification_delete(inObj, who) {
+  if (!db) fail('Database unavailable.', 500);
+  const id = parseInt(num(inObj, 'id', 1), 10);
+  await db.collection('notifications').doc(String(id)).delete();
+  await logAction(who.account_id, 'DELETE_NOTIFICATION', `notification ${id}`);
+  return 'Announcement deleted permanently.';
+}
+
 /* ---------- Notifications, Users, Logs & Options ---------- */
 async function a_notifications(inObj, who) {
   if (!db) return [];
@@ -1098,7 +1238,11 @@ module.exports = {
   a_application_reject,
   a_application_cancel,
   a_application_archive,
+  a_application_delete,
   a_release,
+  a_cashouts,
+  a_cashout_release,
+  a_cashout_reject,
   a_transactions,
   a_transaction_void,
   a_programs,
@@ -1113,6 +1257,7 @@ module.exports = {
   a_discount_records,
   a_discount_record_add,
   a_notifications,
+  a_notification_delete,
   a_announce,
   a_admins,
   a_admin_add,

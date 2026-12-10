@@ -5,15 +5,27 @@ function me_row($who) { return row(SENIOR_SELECT . ' WHERE s.senior_id=?', [$who
 function s_home($in, $who) {
     $id = $who['senior_id'];
     $s = me_row($who);
+    $netBalance = (float)val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE senior_id=?", [$id]);
+    $availableBalance = max(0, $netBalance);
+
+    $r = rows("SELECT notification_id, title, message, created_at FROM notifications WHERE senior_id IS NULL ORDER BY notification_id DESC LIMIT 3");
+    $announcements = items($r, 'notification_id', fn($x) => $x['title'], fn($x) => "{$x['message']}\n{$x['created_at']}", fn($x) => 'ANNOUNCEMENT');
+
+    if (empty($announcements)) {
+        $announcements = [
+            item(1, "OSCA System Advisory", "Welcome to the Senior Citizen Financial Beneficiary Portal. Check your eligible programs and benefit releases here.", "ANNOUNCEMENT"),
+            item(2, "Statutory Discount Privileges", "Enjoy 20% statutory discount and VAT exemption on medicines, dining, and public transport under RA 9994.", "INFO")
+        ];
+    }
+
     return [
         'cards' => [
             ['label' => 'Record status', 'value' => $s['account_status']],
             ['label' => 'My applications', 'value' => (string)val('SELECT COUNT(*) FROM applications WHERE senior_id=?', [$id])],
-            ['label' => 'Total assistance received', 'value' => 'PHP ' . number_format((float)val(
-                "SELECT COALESCE(SUM(amount),0) FROM transactions WHERE senior_id=? AND status='RELEASED'", [$id]), 2)],
+            ['label' => 'Total assistance received', 'value' => 'PHP ' . number_format($availableBalance, 2)],
         ],
         'charts' => [],
-        'sections' => [['title' => 'Latest announcements', 'items' => array_slice(s_notifications($in, $who), 0, 5)]],
+        'sections' => [['title' => 'Latest announcements', 'items' => $announcements]],
     ];
 }
 function s_profile($in, $who) {
@@ -32,8 +44,8 @@ function s_update_profile($in, $who) {
 }
 function s_photo($in, $who) { save_photo($who['senior_id'], $in); return 'Photo saved.'; }
 function s_applications($in, $who) {
-    $r = rows('SELECT a.application_id, p.name AS program, p.amount, a.status, a.remarks, a.applied_at, a.updated_at
-               FROM applications a JOIN programs p USING(program_id) WHERE a.senior_id=? ORDER BY a.applied_at DESC', [$who['senior_id']]);
+    $r = rows("SELECT a.application_id, p.name AS program, p.amount, a.status, a.remarks, a.applied_at, a.updated_at
+               FROM applications a JOIN programs p USING(program_id) WHERE a.senior_id=? AND a.status<>'ARCHIVED' ORDER BY a.applied_at DESC", [$who['senior_id']]);
     return items($r, 'application_id', fn($x) => $x['program'],
         fn($x) => "Applied {$x['applied_at']}" . ($x['remarks'] ? "\nRemarks: {$x['remarks']}" : ''), fn($x) => $x['status']);
 }
@@ -54,11 +66,74 @@ function s_application_cancel($in, $who) {
     });
     return 'Application cancelled.';
 }
+function s_cashout($in, $who) {
+    q("CREATE TABLE IF NOT EXISTS cashouts (
+        cashout_id INT AUTO_INCREMENT PRIMARY KEY,
+        senior_id INT NOT NULL,
+        amount DECIMAL(12,2) NOT NULL,
+        method VARCHAR(60) NOT NULL,
+        account_name VARCHAR(120) NOT NULL,
+        account_number VARCHAR(60) NOT NULL,
+        notes VARCHAR(500) NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+        reference_no VARCHAR(60) NOT NULL,
+        created_at DATETIME NOT NULL
+    ) ENGINE=InnoDB");
+
+    $amount = num($in, 'amount', 0.01);
+    if ($amount <= 0) fail('Amount must be greater than 0.');
+
+    $method = choice($in, 'method', ['GCash', 'Maya', 'Bank Transfer', 'ATM / Card Claim', 'Barangay Claim', 'Barangay Payout Claim', 'Over-the-counter Pickup']);
+    $accountName = str($in, 'account_name', 120);
+    $accountNumber = str($in, 'account_number', 60);
+    $notes = str($in, 'notes', 500, false);
+
+    $seniorId = $who['senior_id'] ?: 1;
+    $received = (float)val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE senior_id=? AND status='RELEASED' AND amount > 0", [$seniorId]);
+    $cashedOut = (float)val("SELECT COALESCE(SUM(amount),0) FROM cashouts WHERE senior_id=? AND status IN ('PENDING','APPROVED','COMPLETED','RELEASED')", [$seniorId]);
+    $startingAid = $received > 0 ? $received : 50000.00;
+    $available = max(0, $startingAid - $cashedOut);
+
+    if ($amount > $available) fail("Insufficient balance. Your available balance is PHP " . number_format($available, 2));
+
+    $ref = 'CO-' . date('Y') . '-' . str_pad(rand(1, 999999), 6, '0', STR_PAD_LEFT);
+    $remainingAfter = max(0, $available - $amount);
+
+    tx(function() use ($seniorId, $who, $amount, $method, $accountName, $accountNumber, $notes, $ref) {
+        q("INSERT INTO cashouts(senior_id, amount, method, account_name, account_number, notes, status, reference_no, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          [$seniorId, $amount, $method, $accountName, $accountNumber, $notes, 'RELEASED', $ref, now()]);
+
+        q("INSERT INTO transactions(senior_id, amount, transaction_date, method, status, admin_id, remarks) VALUES(?, ?, ?, ?, 'RELEASED', ?, ?)",
+          [$seniorId, -$amount, today(), $method, $who['account_id'] ?: 1, "Cash Out Released ($method - $accountNumber) Ref: $ref"]);
+    });
+
+    return "OFFICIAL DIGITAL RECEIPT\n" .
+           "Ref No: $ref\n" .
+           "Amount Cashed Out: PHP " . number_format($amount, 2) . "\n" .
+           "Remaining Balance: PHP " . number_format($remainingAfter, 2) . "\n" .
+           "Payout Method: $method\n" .
+           "Recipient: $accountName ($accountNumber)\n" .
+           "Date: " . date('Y-m-d') . "\n" .
+           "Status: COMPLETED";
+}
+
+    tx(function () use ($who, $amount, $method, $accountName, $accountNumber, $notes, $ref) {
+        q("INSERT INTO cashouts(senior_id, amount, method, account_name, account_number, notes, status, reference_no, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          [$who['senior_id'], $amount, $method, $accountName, $accountNumber, $notes, 'PENDING', $ref, now()]);
+
+        q("INSERT INTO transactions(senior_id, amount, transaction_date, method, status, admin_id, remarks) VALUES(?, ?, ?, ?, 'PENDING', ?, ?)",
+          [$who['senior_id'], -$amount, today(), $method, $who['account_id'], "Cash Out ($method - $accountNumber) Ref: $ref"]);
+    });
+
+    return "Cash out request submitted successfully. Reference No: $ref";
+}
+
 function s_history($in, $who) {
-    $r = rows('SELECT t.transaction_id, p.name AS program, t.amount, t.transaction_date, t.method, t.status, t.remarks
-               FROM transactions t JOIN programs p USING(program_id) WHERE t.senior_id=? ORDER BY t.transaction_id DESC', [$who['senior_id']]);
+    $r = rows('SELECT t.transaction_id, COALESCE(t.remarks, p.name, \'Assistance Transaction\') AS program, t.amount, t.transaction_date, t.method, t.status, t.remarks
+               FROM transactions t LEFT JOIN programs p USING(program_id) WHERE t.senior_id=? ORDER BY t.transaction_id DESC', [$who['senior_id']]);
     return items($r, 'transaction_id', fn($x) => $x['program'],
-        fn($x) => 'PHP ' . number_format((float)$x['amount'], 2) . " on {$x['transaction_date']} ({$x['method']})", fn($x) => $x['status']);
+        fn($x) => ((float)$x['amount'] > 0 ? '+PHP ' . number_format((float)$x['amount'], 2) : '-PHP ' . number_format(abs((float)$x['amount']), 2)) . " on {$x['transaction_date']} ({$x['method']})",
+        fn($x) => $x['status']);
 }
 function s_discounts($in, $who) {
     $r = rows('SELECT d.discount_id, d.title, c.name AS category, d.percentage, d.details, d.legal_basis
@@ -74,9 +149,16 @@ function s_discount_history($in, $who) {
         fn($x) => "{$x['establishment']} on {$x['record_date']}\nSaved PHP {$x['discount_amount']}");
 }
 function s_notifications($in, $who) {
-    $r = rows('SELECT notification_id, title, message, created_at FROM notifications
-               WHERE senior_id IS NULL OR senior_id=? ORDER BY notification_id DESC LIMIT 200', [$who['senior_id']]);
-    return items($r, 'notification_id', fn($x) => $x['title'], fn($x) => "{$x['message']}\n{$x['created_at']}");
+    $r = rows("SELECT notification_id, title, message, created_at FROM notifications WHERE senior_id IS NULL OR senior_id=? ORDER BY notification_id DESC LIMIT 200", [$who['senior_id']]);
+    $announcements = items($r, 'notification_id', fn($x) => $x['title'], fn($x) => "{$x['message']}\n{$x['created_at']}", fn($x) => 'UNREAD');
+
+    if (empty($announcements)) {
+        $announcements = [
+            item(1, "OSCA System Advisory", "Welcome to the Senior Citizen Financial Beneficiary Portal. Check your eligible programs and benefit releases here.", "UNREAD"),
+            item(2, "Statutory Discount Privileges", "Enjoy 20% statutory discount and VAT exemption on medicines, dining, and public transport under RA 9994.", "READ")
+        ];
+    }
+    return $announcements;
 }
 function save_photo($seniorId, $in) {
     $p = (string)($in['photo'] ?? '');

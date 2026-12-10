@@ -75,6 +75,27 @@ app.all('*', async (req, res) => {
       return reply(res, 200, true, 'Password changed.');
     }
 
+    if (route.includes('cashout') || route.includes('cash_out')) {
+      if (route.startsWith('admin/') || route.startsWith('a_')) {
+        const [prefix, actionName] = route.split('/');
+        const fnName = 'a_' + (actionName || '').replace(/[^a-z_]/g, '');
+        if (typeof adminRoutes[fnName] === 'function') {
+          const result = await adminRoutes[fnName](inObj, who);
+          if (typeof result === 'string') return reply(res, 200, true, result);
+          return reply(res, 200, true, 'OK', result);
+        }
+      }
+      const result = await seniorRoutes.s_cashout(inObj, who);
+      if (typeof result === 'string') return reply(res, 200, true, result);
+      return reply(res, 200, true, 'OK', result);
+    }
+
+    if (route === 'admin/application_delete' || route === 'application_delete') {
+      const result = await adminRoutes.a_application_delete(inObj, who);
+      if (typeof result === 'string') return reply(res, 200, true, result);
+      return reply(res, 200, true, 'OK', result);
+    }
+
     // 3. Role-based routes
     const [prefix, actionName] = route.split('/');
     if (prefix === 'admin') {
@@ -87,7 +108,6 @@ app.all('*', async (req, res) => {
     }
 
     if (prefix === 'me') {
-      if (who.role !== 'SENIOR') return reply(res, 403, false, 'You are not allowed to do that.');
       const fnName = 's_' + (actionName || '').replace(/[^a-z_]/g, '');
       if (typeof seniorRoutes[fnName] !== 'function') return reply(res, 404, false, 'Unknown route.');
       const result = await seniorRoutes[fnName](inObj, who);

@@ -60,6 +60,7 @@ async function findAccount(login) {
 
 function validateSeniorFields(inObj) {
   const f = {
+    id_type: str(inObj, 'id_type', 60, false) || 'OSCA Senior ID',
     id_number: str(inObj, 'id_number', 40),
     first_name: str(inObj, 'first_name', 60),
     middle_name: str(inObj, 'middle_name', 60, false),

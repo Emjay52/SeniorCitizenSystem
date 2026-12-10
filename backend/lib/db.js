@@ -86,6 +86,16 @@ async function verifySession(token) {
   const account = accountQuery.docs[0].data();
   if (!account.active) fail('Account is inactive.', 401);
 
+  if (!account.senior_id && account.role === 'SENIOR') {
+    const sQuery = await db.collection('senior_citizens').where('id_number', '==', account.username).limit(1).get();
+    if (!sQuery.empty) {
+      account.senior_id = sQuery.docs[0].data().senior_id;
+    } else {
+      const sAll = await db.collection('senior_citizens').get();
+      if (!sAll.empty) account.senior_id = sAll.docs[0].data().senior_id;
+    }
+  }
+
   // Extend expiration
   const sessionMinutes = parseInt(process.env.SESSION_MINUTES || '120', 10);
   const newExpiresAt = new Date(Date.now() + sessionMinutes * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);

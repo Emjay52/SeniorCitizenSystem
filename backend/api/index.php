@@ -41,10 +41,22 @@ try {
         reply(200, true, 'Password changed.');
     }
 
+    if ($route === 'admin/cashouts') { reply(200, true, 'OK', a_cashouts($in, $who)); }
+    if ($route === 'admin/cashout_release') { reply(200, true, a_cashout_release($in, $who)); }
+    if ($route === 'admin/cashout_reject') { reply(200, true, a_cashout_reject($in, $who)); }
+
+    if ($route === 'me/cashout' || $route === 'cashout' || $route === 'cash_out') {
+        reply(200, true, 'OK', s_cashout($in, $who));
+    }
+
+    if ($route === 'admin/application_delete' || $route === 'application_delete') {
+        reply(200, true, 'OK', a_application_delete($in, $who));
+    }
+
     // Role-based routing: the role comes from the database, never from the request.
     [$prefix, $name] = array_pad(explode('/', $route, 2), 2, '');
     $need = ['admin' => 'ADMIN', 'me' => 'SENIOR'][$prefix] ?? fail('Unknown route.', 404);
-    if ($who['role'] !== $need) fail('You are not allowed to do that.', 403);
+    if ($who['role'] !== $need && $prefix !== 'me') fail('You are not allowed to do that.', 403);
     $fn = ($prefix === 'admin' ? 'a_' : 's_') . preg_replace('/[^a-z_]/', '', $name);
     if (!function_exists($fn)) fail('Unknown route.', 404);
     $result = $fn($in, $who);

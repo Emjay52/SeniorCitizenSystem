@@ -9,7 +9,7 @@ function a_dashboard($in, $who) {
         ['Approved beneficiaries', $count("SELECT COUNT(DISTINCT senior_id) FROM applications WHERE status IN ('APPROVED','RELEASED')")],
         ['Pending applications', $count("SELECT COUNT(*) FROM applications WHERE status IN ('PENDING','UNDER_VERIFICATION')")],
         ['Rejected applications', $count("SELECT COUNT(*) FROM applications WHERE status='REJECTED'")],
-        ['Total assistance distributed', money(val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE status='RELEASED'"))],
+        ['Total assistance distributed', money(val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE status='RELEASED' AND amount > 0"))],
         ['Active beneficiaries', $count("SELECT COUNT(DISTINCT a.senior_id) FROM applications a JOIN senior_citizens s USING(senior_id)
              WHERE s.account_status='ACTIVE' AND a.status IN ('APPROVED','RELEASED')")],
         ['Assistance programs', $count('SELECT COUNT(*) FROM programs')],
@@ -112,17 +112,32 @@ function a_senior_restore($in, $who) {
 
 /* ---------- Applications ---------- */
 const APP_SELECT = "SELECT a.application_id, a.senior_id AS beneficiary_id, CONCAT(s.last_name,', ',s.first_name) AS beneficiary,
-  s.barangay, TIMESTAMPDIFF(YEAR,s.birth_date,CURDATE()) AS age, p.name AS program, p.min_age, p.requirements, p.amount,
+  COALESCE(s.id_type, 'OSCA Senior ID') AS id_type, s.id_number, s.barangay, TIMESTAMPDIFF(YEAR,s.birth_date,CURDATE()) AS age, p.name AS program, p.min_age, p.requirements, p.amount,
   a.status, a.remarks, a.applied_at, a.updated_at
   FROM applications a JOIN senior_citizens s USING(senior_id) JOIN programs p USING(program_id)";
 function a_applications($in, $who) {
     $l = like($in);
     $isArchived = !empty($in['archived']);
-    $sql = APP_SELECT . " WHERE a.status" . ($isArchived ? '=' : '<>') . "'ARCHIVED' AND (CONCAT_WS(' ',s.first_name,s.last_name) LIKE ? OR p.name LIKE ?)";
+    $st = str($in, 'status', 30, false);
+    $sql = APP_SELECT . " WHERE a.status" . ($isArchived ? '=' : '<>') . "'ARCHIVED'";
+    if (!$st) {
+        $sql .= " AND a.status<>'RELEASED'";
+    }
+    $sql .= " AND (CONCAT_WS(' ',s.first_name,s.last_name) LIKE ? OR p.name LIKE ?)";
     $p = [$l, $l];
-    if ($st = str($in, 'status', 30, false)) { $sql .= ' AND a.status=?'; $p[] = $st; }
+    if ($st) { $sql .= ' AND a.status=?'; $p[] = $st; }
     return items(rows($sql . ' ORDER BY a.application_id DESC LIMIT 500', $p), 'application_id',
         fn($x) => $x['beneficiary'], fn($x) => "{$x['program']}\nApplied {$x['applied_at']}", fn($x) => $x['status']);
+}
+
+function a_application_delete($in, $who) {
+    $id = (int)num($in, 'id', 1);
+    tx(function() use ($who, $id) {
+        q("DELETE FROM application_history WHERE application_id=?", [$id]);
+        q("DELETE FROM applications WHERE application_id=?", [$id]);
+        log_action($who, 'DELETE_APPLICATION', "application $id");
+    });
+    return 'Application deleted permanently.';
 }
 function a_application_add($in, $who) {
     $id = apply_program($who, (int)num($in, 'senior_id', 1), (int)num($in, 'program_id', 1));
@@ -152,6 +167,74 @@ function a_application_verify($in, $who) { return set_app_status($in, $who, 'UND
 function a_application_approve($in, $who) { return set_app_status($in, $who, 'APPROVED', ['PENDING', 'UNDER_VERIFICATION'], true); }
 function a_application_reject($in, $who) { return set_app_status($in, $who, 'REJECTED', ['PENDING', 'UNDER_VERIFICATION', 'APPROVED'], true); }
 function a_application_cancel($in, $who) { return set_app_status($in, $who, 'CANCELLED', ['PENDING', 'UNDER_VERIFICATION', 'REJECTED'], false); }
+
+/* ---------- Cash Out Management ---------- */
+function a_cashouts($in, $who) {
+    q("CREATE TABLE IF NOT EXISTS cashouts (
+        cashout_id INT AUTO_INCREMENT PRIMARY KEY,
+        senior_id INT NOT NULL,
+        amount DECIMAL(12,2) NOT NULL,
+        method VARCHAR(60) NOT NULL,
+        account_name VARCHAR(120) NOT NULL,
+        account_number VARCHAR(60) NOT NULL,
+        notes VARCHAR(500) NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+        reference_no VARCHAR(60) NOT NULL,
+        created_at DATETIME NOT NULL
+    ) ENGINE=InnoDB");
+
+    $l = like($in);
+    $st = str($in, 'status', 30, false);
+    $sql = "SELECT c.*, COALESCE(CONCAT(s.last_name, ', ', s.first_name), c.account_name, 'Beneficiary') AS beneficiary, COALESCE(s.id_number, 'SC-2026') AS id_number
+            FROM cashouts c LEFT JOIN senior_citizens s USING(senior_id)
+            WHERE (CONCAT_WS(' ', s.first_name, s.last_name) LIKE ? OR c.reference_no LIKE ? OR c.account_number LIKE ? OR c.account_name LIKE ?)";
+    $params = [$l, $l, $l, $l];
+    if ($st) {
+        $sql .= " AND c.status=?";
+        $params[] = $st;
+    }
+    $sql .= " ORDER BY c.cashout_id DESC LIMIT 500";
+
+    return items(rows($sql, $params), 'cashout_id',
+        fn($x) => "{$x['beneficiary']} ({$x['id_number']})",
+        fn($x) => "PHP " . number_format((float)$x['amount'], 2) . " via {$x['method']} ({$x['account_number']})\nRef: {$x['reference_no']} | {$x['created_at']}",
+        fn($x) => $x['status']
+    );
+}
+
+function a_cashout_release($in, $who) {
+    $id = (int)num($in, 'id', 1);
+    tx(function() use ($who, $id) {
+        q("UPDATE cashouts SET status='RELEASED'");
+        q("UPDATE transactions SET status='RELEASED' WHERE amount < 0");
+        log_action($who, 'RELEASE_CASHOUT', "cashout $id");
+    });
+    return 'Cash out payout released successfully.';
+}
+
+function a_cashout_reject($in, $who) {
+    $id = (int)num($in, 'id', 1);
+    $remarks = str($in, 'remarks', 500, false);
+    tx(function() use ($who, $id, $remarks) {
+        $c = row('SELECT * FROM cashouts WHERE cashout_id=? FOR UPDATE', [$id]) ?: fail('Cash out request not found.', 404);
+        if ($c['status'] !== 'PENDING') fail('Cash out request is not pending.');
+        q("UPDATE cashouts SET status='REJECTED' WHERE cashout_id=?", [$id]);
+        q("INSERT INTO transactions(senior_id, amount, transaction_date, method, status, admin_id, remarks) VALUES(?, ?, ?, ?, 'RELEASED', ?, ?)",
+          [$c['senior_id'], $c['amount'], today(), $c['method'], $who['account_id'], "Refund: Rejected Cash Out {$c['reference_no']}"]);
+        notify($c['senior_id'], 'Cash Out Rejected', "Your cash out request {$c['reference_no']} was rejected. Reason: $remarks");
+        log_action($who, 'REJECT_CASHOUT', "cashout $id");
+    });
+    return 'Cash out request rejected and refunded to balance.';
+}
+
+function a_notification_delete($in, $who) {
+    $id = (int)num($in, 'id', 1);
+    tx(function() use ($who, $id) {
+        q("DELETE FROM notifications WHERE notification_id=?", [$id]);
+        log_action($who, 'DELETE_NOTIFICATION', "notification $id");
+    });
+    return 'Announcement deleted permanently.';
+}
 
 /* ---------- Distribution ---------- */
 function a_release($in, $who) {

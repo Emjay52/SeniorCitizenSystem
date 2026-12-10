@@ -72,12 +72,13 @@ function item($id, $title, $subtitle, $badge = '', $data = []) {
 function items($rows, $id, callable $title, callable $sub, ?callable $badge = null) {
     return array_map(fn($r) => item($r[$id], $title($r), $sub($r), $badge ? $badge($r) : '', $r), $rows);
 }
-const SENIOR_SELECT = "SELECT s.senior_id, s.id_number, s.first_name, s.middle_name, s.last_name, s.birth_date,
+const SENIOR_SELECT = "SELECT s.senior_id, s.id_type, s.id_number, s.first_name, s.middle_name, s.last_name, s.birth_date,
   TIMESTAMPDIFF(YEAR,s.birth_date,CURDATE()) AS age, s.gender, s.address, s.barangay, s.contact_number, s.email,
   s.registration_date, s.account_status, s.verified_at FROM senior_citizens s";
 
 function senior_fields($in) {
     $f = [
+        'id_type' => str($in, 'id_type', 60, false) ?: 'OSCA Senior ID',
         'id_number' => str($in, 'id_number', 40),
         'first_name' => str($in, 'first_name', 60),
         'middle_name' => str($in, 'middle_name', 60, false),
@@ -140,6 +141,17 @@ function apply_program($who, $seniorId, $programId) {
         if ($p['status'] !== 'OPEN' || today() < $p['start_date'] || today() > $p['end_date'])
             fail('This program is not accepting applications.');
         if ($s['age'] < $p['min_age']) fail("Not eligible: minimum age is {$p['min_age']}.");
+
+        $dup = row("SELECT application_id, status FROM applications WHERE senior_id=? AND program_id=?", [$seniorId, $programId]);
+        if ($dup) {
+            if (in_array($dup['status'], ['PENDING', 'UNDER_VERIFICATION'], true)) {
+                fail('You already have an active application under review for this program.');
+            }
+            q("UPDATE applications SET status='PENDING', remarks='Re-applied by applicant', updated_at=? WHERE application_id=?", [now(), $dup['application_id']]);
+            history($who, $dup['application_id'], 'PENDING', 'Re-applied by applicant');
+            return $dup['application_id'];
+        }
+
         q('INSERT INTO applications(senior_id,program_id,applied_at,updated_at) VALUES(?,?,?,?)',
           [$seniorId, $programId, now(), now()]);
         $id = (int)db()->lastInsertId();
