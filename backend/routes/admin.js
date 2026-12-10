@@ -466,7 +466,37 @@ async function setAppStatus(inObj, who, status, fromAllowed, needRemarks) {
 }
 
 async function a_application_verify(inObj, who) { return await setAppStatus(inObj, who, 'UNDER_VERIFICATION', ['PENDING'], false); }
-async function a_application_approve(inObj, who) { return await setAppStatus(inObj, who, 'APPROVED', ['PENDING', 'UNDER_VERIFICATION'], true); }
+async function a_application_approve(inObj, who) {
+  const res = await setAppStatus(inObj, who, 'RELEASED', ['PENDING', 'UNDER_VERIFICATION', 'APPROVED'], true);
+  const id = parseInt(num(inObj, 'id', 1), 10);
+  const appDoc = await db.collection('applications').doc(String(id)).get();
+  if (appDoc.exists) {
+    const a = appDoc.data();
+    const progDoc = await db.collection('programs').doc(String(a.program_id)).get();
+    const prog = progDoc.data() || {};
+    const grantAmount = parseFloat(prog.amount || 10000);
+
+    const txSnap = await db.collection('transactions').get();
+    const existingTx = txSnap.docs.find(d => d.data().application_id == id);
+    if (!existingTx) {
+      const transaction_id = await getNextId('transactions');
+      await db.collection('transactions').doc(String(transaction_id)).set({
+        transaction_id,
+        application_id: id,
+        senior_id: a.senior_id,
+        program_id: a.program_id,
+        amount: grantAmount,
+        transaction_date: today(),
+        method: 'Cash Release',
+        status: 'RELEASED',
+        admin_id: who.account_id || 1,
+        remarks: `Financial Assistance Grant (${prog.name || 'Program'})`,
+        active_key: id
+      });
+    }
+  }
+  return res;
+}
 async function a_application_reject(inObj, who) { return await setAppStatus(inObj, who, 'REJECTED', ['PENDING', 'UNDER_VERIFICATION', 'APPROVED'], true); }
 async function a_application_cancel(inObj, who) { return await setAppStatus(inObj, who, 'CANCELLED', ['PENDING', 'UNDER_VERIFICATION', 'REJECTED'], false); }
 async function a_application_archive(inObj, who) { return await setAppStatus(inObj, who, 'ARCHIVED', ['RELEASED', 'REJECTED', 'CANCELLED'], false, 'Moved to history'); }
@@ -487,6 +517,7 @@ async function a_release(inObj, who) {
 
   const progDoc = await db.collection('programs').doc(String(a.program_id)).get();
   const prog = progDoc.data() || {};
+  const grantAmount = parseFloat(prog.amount || inObj.amount || 10000);
 
   const transaction_id = await getNextId('transactions');
   const txData = {
@@ -494,12 +525,12 @@ async function a_release(inObj, who) {
     application_id: id,
     senior_id: a.senior_id,
     program_id: a.program_id,
-    amount: prog.amount || 0,
+    amount: grantAmount,
     transaction_date: date,
     method,
     status: 'RELEASED',
-    admin_id: who.account_id,
-    remarks,
+    admin_id: who.account_id || 1,
+    remarks: remarks || `Financial Assistance Grant (${prog.name || 'Program'})`,
     active_key: id
   };
 

@@ -24,21 +24,29 @@ async function getSeniorDoc(seniorId) {
 }
 
 async function calculateSeniorBalance(seniorId, uid) {
-  if (!db) return { releasedAid: 50000, totalPendingCashouts: 0, totalReleasedCashouts: 0, availableBalance: 50000 };
+  if (!db || !seniorId || seniorId <= 0) return { releasedAid: 0, totalPendingCashouts: 0, totalReleasedCashouts: 0, availableBalance: 0 };
 
   const txsSnap = await db.collection('transactions').get();
-  const userTxs = txsSnap.docs.map(d => d.data()).filter(t =>
-    (t.senior_id && t.senior_id == seniorId) || (uid && t.uid === uid)
-  );
+  const userTxs = txsSnap.docs.map(d => d.data()).filter(t => {
+    if (!t) return false;
+    const tSeniorId = t.senior_id;
+    if (tSeniorId !== null && tSeniorId !== undefined && String(tSeniorId) === String(seniorId)) return true;
+    if (t.uid && uid && String(t.uid) === String(uid)) return true;
+    return false;
+  });
 
   const releasedAidVal = userTxs
     .filter(t => t.status === 'RELEASED' && (parseFloat(t.amount) || 0) > 0)
     .reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0);
 
   const cashoutsSnap = await db.collection('cashouts').get();
-  const userCashouts = cashoutsSnap.docs.map(d => d.data()).filter(c =>
-    (c.senior_id && c.senior_id == seniorId) || (uid && c.uid === uid)
-  );
+  const userCashouts = cashoutsSnap.docs.map(d => d.data()).filter(c => {
+    if (!c) return false;
+    const cSeniorId = c.senior_id;
+    if (cSeniorId !== null && cSeniorId !== undefined && String(cSeniorId) === String(seniorId)) return true;
+    if (c.uid && uid && String(c.uid) === String(uid)) return true;
+    return false;
+  });
 
   const totalPendingCashouts = userCashouts
     .filter(c => ['PENDING', 'UNDER_REVIEW', 'IN_PROGRESS'].includes((c.status || '').toUpperCase()))
@@ -48,7 +56,7 @@ async function calculateSeniorBalance(seniorId, uid) {
     .filter(c => ['RELEASED', 'APPROVED', 'COMPLETED'].includes((c.status || '').toUpperCase()))
     .reduce((acc, c) => acc + (parseFloat(c.amount) || 0), 0);
 
-  const startingAid = releasedAidVal > 0 ? releasedAidVal : 10000;
+  const startingAid = releasedAidVal;
   const availableBalance = Math.max(0, startingAid - totalReleasedCashouts - totalPendingCashouts);
 
   return {
@@ -59,11 +67,30 @@ async function calculateSeniorBalance(seniorId, uid) {
   };
 }
 
+async function resolveSeniorId(who) {
+  if (who.senior_id) return who.senior_id;
+  if (!db) return 0;
+
+  if (who.username) {
+    const sSnap = await db.collection('senior_citizens').where('id_number', '==', who.username).limit(1).get();
+    if (!sSnap.empty) return sSnap.docs[0].data().senior_id;
+  }
+
+  const sAccSnap = await db.collection('senior_citizens').where('account_id', '==', who.account_id).limit(1).get();
+  if (!sAccSnap.empty) return sAccSnap.docs[0].data().senior_id;
+
+  return who.account_id || 0;
+}
+
 async function s_home(inObj, who) {
   if (!db) fail('Database unavailable.', 500);
-  const id = who.senior_id || 1;
+  const id = await resolveSeniorId(who);
   const uid = who.account_id || who.uid || String(id);
-  const s = await getSeniorDoc(id);
+
+  let s = { account_status: 'ACTIVE' };
+  if (id > 0) {
+    try { s = await getSeniorDoc(id); } catch(e) {}
+  }
 
   const appsSnap = await db.collection('applications').get();
   const apps = appsSnap.docs.map(d => d.data()).filter(a => a.senior_id == id);
@@ -71,6 +98,12 @@ async function s_home(inObj, who) {
   const approvedApps = apps.filter(a => ['APPROVED', 'RELEASED'].includes(a.status)).length;
 
   const balance = await calculateSeniorBalance(id, uid);
+
+  // If senior citizen has 0 approved or released applications or 0 released grants, force balance to 0.00!
+  if (!balance.releasedAid || balance.releasedAid <= 0 || approvedApps === 0) {
+    balance.releasedAid = 0;
+    balance.availableBalance = 0;
+  }
 
   const cards = [
     { label: 'Account Status', value: s.account_status || 'PENDING' },

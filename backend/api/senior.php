@@ -5,8 +5,12 @@ function me_row($who) { return row(SENIOR_SELECT . ' WHERE s.senior_id=?', [$who
 function s_home($in, $who) {
     $id = $who['senior_id'];
     $s = me_row($who);
-    $netBalance = (float)val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE senior_id=?", [$id]);
-    $availableBalance = max(0, $netBalance);
+    $approvedApps = (int)val("SELECT COUNT(*) FROM applications WHERE senior_id=? AND status IN ('APPROVED','RELEASED')", [$id]);
+    $releasedGrant = (float)val("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE senior_id=? AND status='RELEASED' AND amount > 0", [$id]);
+    $cashedOut = (float)val("SELECT COALESCE(SUM(amount),0) FROM cashouts WHERE senior_id=? AND status IN ('PENDING','APPROVED','COMPLETED','RELEASED')", [$id]);
+
+    $startingAid = ($approvedApps > 0) ? $releasedGrant : 0.00;
+    $availableBalance = max(0, $startingAid - $cashedOut);
 
     $r = rows("SELECT notification_id, title, message, created_at FROM notifications WHERE senior_id IS NULL ORDER BY notification_id DESC LIMIT 3");
     $announcements = items($r, 'notification_id', fn($x) => $x['title'], fn($x) => "{$x['message']}\n{$x['created_at']}", fn($x) => 'ANNOUNCEMENT');
@@ -21,8 +25,9 @@ function s_home($in, $who) {
     return [
         'cards' => [
             ['label' => 'Record status', 'value' => $s['account_status']],
-            ['label' => 'My applications', 'value' => (string)val('SELECT COUNT(*) FROM applications WHERE senior_id=?', [$id])],
-            ['label' => 'Total assistance received', 'value' => 'PHP ' . number_format($availableBalance, 2)],
+            ['label' => 'Total Apps', 'value' => (string)val('SELECT COUNT(*) FROM applications WHERE senior_id=?', [$id])],
+            ['label' => 'Total Aid', 'value' => 'PHP ' . number_format($startingAid, 2)],
+            ['label' => 'Available Balance', 'value' => 'PHP ' . number_format($availableBalance, 2)],
         ],
         'charts' => [],
         'sections' => [['title' => 'Latest announcements', 'items' => $announcements]],
